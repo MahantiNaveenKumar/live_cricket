@@ -1,0 +1,2853 @@
+import 'package:flutter/material.dart';
+import 'dart:convert';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+
+const String adminPin = "8978";
+// ✅ GLOBAL PLAYER STATS (FOR STATS & POINTS TABLE)
+final Map<String, PlayerAggregate> globalPlayerStats = {};
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(); 
+  await loadMatchHistory(); // ✅ RESTORE SAVED MATCHES
+  await loadGlobalPlayerStats();
+  runApp(const CricketApp());
+}
+
+
+
+class CricketApp extends StatelessWidget {
+	const CricketApp({super.key});
+
+	@override
+	Widget build(BuildContext context) {
+		return const MaterialApp(
+			debugShowCheckedModeBanner: false,
+			home: WelcomeScreen(),
+		);
+	}
+}
+
+/* ================= MODE SELECT ================= */
+
+class WelcomeScreen extends StatefulWidget {
+	const WelcomeScreen({super.key});
+
+	@override
+	State<WelcomeScreen> createState() => _WelcomeScreenState();
+}
+
+class _WelcomeScreenState extends State<WelcomeScreen>
+	with SingleTickerProviderStateMixin {
+
+	late AnimationController _controller;
+	late Animation<double> _scale;
+	late Animation<double> _opacity;
+
+	@override
+	void initState() {
+		super.initState();
+		
+
+
+
+		_controller = AnimationController(
+			vsync: this,
+			duration: const Duration(milliseconds: 1200),
+		);
+
+		_scale = Tween<double>(begin: 0.8, end: 1.0)
+			.animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutBack));
+
+		_opacity = Tween<double>(begin: 0, end: 1)
+			.animate(CurvedAnimation(parent: _controller, curve: Curves.easeIn));
+
+		_controller.forward();
+
+		Future.delayed(const Duration(seconds: 3), () {
+			Navigator.pushReplacement(
+				context,
+				MaterialPageRoute(builder: (_) => const ModeSelectScreen()),
+			);
+		});
+
+	}
+
+	@override
+	void dispose() {
+		_controller.dispose();
+		super.dispose();
+	}
+
+	@override
+	Widget build(BuildContext context) {
+		return Scaffold(
+			body: Container(
+				decoration: const BoxDecoration(
+					gradient: LinearGradient(
+						begin: Alignment.topLeft,
+						end: Alignment.bottomRight,
+						colors: [
+							Color(0xFF1E3C72),
+							Color(0xFF2A5298),
+						],
+					),
+				),
+				child: Center(
+					child: FadeTransition(
+						opacity: _opacity,
+						child: ScaleTransition(
+							scale: _scale,
+							child: Column(
+								mainAxisSize: MainAxisSize.min,
+								children: const [
+									Icon(
+										Icons.sports_cricket,
+										size: 90,
+										color: Colors.white,
+									),
+									SizedBox(height: 20),
+									Text(
+										"Welcome To",
+										style: TextStyle(
+											fontSize: 22,
+											color: Colors.white70,
+											letterSpacing: 1.2,
+										),
+									),
+									SizedBox(height: 6),
+									Text(
+										"S N Puram League",
+										style: TextStyle(
+											fontSize: 32,
+											fontWeight: FontWeight.bold,
+											color: Colors.white,
+											letterSpacing: 1.5,
+										),
+									),
+								],
+							),
+						),
+					),
+				),
+			),
+		);
+	}
+}
+
+
+class ModeSelectScreen extends StatelessWidget {
+  const ModeSelectScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text("Cricket Scoring")),
+      body: Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ElevatedButton(
+            child: const Text("ADMIN MODE"),
+            onPressed: () {
+              String pin = "";
+              showDialog(
+                context: context,
+                builder: (_) => AlertDialog(
+                  title: const Text("Enter Admin PIN"),
+                  content: TextField(
+                    obscureText: true,
+                    keyboardType: TextInputType.number,
+                    onChanged: (v) => pin = v,
+                  ),
+                  actions: [
+                    ElevatedButton(
+                      child: const Text("LOGIN"),
+                      onPressed: () async {
+						if (pin == adminPin) {
+							Navigator.pop(context);
+
+							if (await hasLiveMatch()) {
+								showDialog(
+									context: context,
+									barrierDismissible: false,
+									builder: (_) => AlertDialog(
+										title: const Text("Resume Match?"),
+										content: const Text(
+											"A match was in progress.\nDo you want to resume it?",
+										),
+										actions: [
+											TextButton(
+												onPressed: () async {
+													await clearLiveMatch();
+													Navigator.pushReplacement(
+														context,
+														MaterialPageRoute(
+															builder: (_) =>
+																const AdminTeamSelectScreen(isAdmin: true),
+														),
+													);
+												},
+												child: const Text("DISCARD"),
+											),
+											ElevatedButton(
+												onPressed: () {
+													Navigator.pushReplacement(
+														context,
+														MaterialPageRoute(
+															builder: (_) => const MatchScreen(
+																isAdmin: true,
+																teamAName: "",
+																teamBName: "",
+																teamAPlayers: [],
+																teamBPlayers: [],
+															),
+														),
+													);
+												},
+												child: const Text("RESUME"),
+											),
+										],
+									),
+								);
+							} else {
+								Navigator.push(
+									context,
+									MaterialPageRoute(
+										builder: (_) => const AdminTeamSelectScreen(isAdmin: true),
+									),
+								);
+							}
+						}
+
+                      },
+                    )
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+			ElevatedButton(
+				child: const Text("VIEWER MODE"),
+				onPressed: () {
+					Navigator.push(
+						context,
+						MaterialPageRoute(
+							builder: (_) => const ViewerHomeScreen(),
+						),
+					);
+				},
+			),
+
+
+
+        ]),
+      ),
+    );
+  }
+}
+
+class ViewerHomeScreen extends StatefulWidget {
+  const ViewerHomeScreen({super.key});
+
+  @override
+  State<ViewerHomeScreen> createState() => _ViewerHomeScreenState();
+}
+
+class _ViewerHomeScreenState extends State<ViewerHomeScreen>
+    with SingleTickerProviderStateMixin {
+
+  late TabController _tab;
+
+  @override
+  void initState() {
+    super.initState();
+    _tab = TabController(length: 4, vsync: this);
+
+  }
+
+  @override
+  void dispose() {
+    _tab.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text("Viewer Mode"),
+        bottom: TabBar(
+          controller: _tab,
+          tabs: const [
+            Tab(text: "LIVE"),
+            Tab(text: "PAST MATCHES"),
+			Tab(text: "STATS"),
+			Tab(text: "POINTS"),
+          ],
+        ),
+      ),
+		body: TabBarView(
+			controller: _tab,
+			children: [
+				_buildLiveTab(),
+				_buildPastMatchesTab(),
+				StatsTab(
+					liveMatch: null, // pass if available
+				),
+				PointsTableTab(),
+			],
+		),
+
+    );
+  }
+	Widget _buildLiveTab() {
+		return FutureBuilder<bool>(
+			future: hasLiveMatch(),
+			builder: (context, snapshot) {
+				if (!snapshot.hasData) {
+					return const Center(child: CircularProgressIndicator());
+				}
+
+				if (!snapshot.data!) {
+					return const Center(
+						child: Text(
+							"No live match currently",
+							style: TextStyle(fontSize: 16),
+						),
+					);
+				}
+
+				return Padding(
+					padding: const EdgeInsets.all(12),
+					child: Card(
+						elevation: 4,
+						shape: RoundedRectangleBorder(
+							borderRadius: BorderRadius.circular(12),
+						),
+						child: ListTile(
+							leading: const Icon(Icons.sports_cricket, size: 40),
+
+							title: FutureBuilder<Map<String, dynamic>?>(
+								future: loadLiveMatch(),
+								builder: (context, snap) {
+									if (!snap.hasData || snap.data == null) {
+										return const Text("Live Match");
+									}
+									final d = snap.data!;
+									return Text(
+										"${d['teamAName']} vs ${d['teamBName']}",
+									);
+								},
+							),
+
+							subtitle: const Text("Tap to view live score"),
+							trailing: const Icon(Icons.arrow_forward_ios),
+
+							onTap: () {
+								Navigator.push(
+									context,
+									MaterialPageRoute(
+										builder: (_) => const MatchScreen(
+											isAdmin: false,
+											teamAName: "",
+											teamBName: "",
+											teamAPlayers: [],
+											teamBPlayers: [],
+										),
+									),
+								);
+							},
+						),
+					),
+				);
+			},
+		);
+	}
+
+
+  /* ================= PAST MATCHES TAB ================= */
+
+  Widget _buildPastMatchesTab() {
+    if (matchHistory.isEmpty) {
+      return const Center(
+        child: Text("No completed matches yet"),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: matchHistory.length,
+      itemBuilder: (context, index) {
+        final m = matchHistory[index];
+        return Card(
+          child: ListTile(
+            title: Text("${m.teamA} vs ${m.teamB}"),
+            subtitle: Text(m.result),
+            trailing: Text("🏆 ${m.playerOfMatch}"),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class AdminTeamSelectScreen extends StatefulWidget {
+  final bool isAdmin;
+  const AdminTeamSelectScreen({super.key,required this.isAdmin,});
+
+  @override
+  State<AdminTeamSelectScreen> createState() => _AdminTeamSelectScreenState();
+}
+
+class _AdminTeamSelectScreenState extends State<AdminTeamSelectScreen> {
+  String? teamA;
+  String? teamB;
+  	bool hasOngoingMatch = false;
+
+	@override
+	void initState() {
+		super.initState();
+		_checkLiveMatch();
+	}
+
+	Future<void> _checkLiveMatch() async {
+		final exists = await hasLiveMatch();
+		if (mounted) {
+			setState(() {
+				hasOngoingMatch = exists;
+			});
+		}
+	}
+
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text("Select Match Teams"),
+        actions: [
+          if (widget.isAdmin && matchHistory.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.delete_forever),
+              tooltip: "Clear Match History",
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (_) => AlertDialog(
+                    title: const Text("Clear Match History"),
+                    content: const Text(
+                      "This will permanently delete all completed matches.\n\nAre you sure?",
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text("CANCEL"),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.red,
+                        ),
+                        onPressed: () async {
+                          await clearMatchHistory();
+                          if (context.mounted) {
+                            Navigator.pop(context);
+                            setState(() {}); // refresh screen
+                          }
+                        },
+                        child: const Text("CLEAR"),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+						IconButton(
+				icon: const Icon(Icons.leaderboard),
+				tooltip: "Points Table & Stats",
+				onPressed: () {
+					Navigator.push(
+						context,
+						MaterialPageRoute(
+							builder: (_) => Scaffold(
+								appBar: AppBar(
+									title: const Text("Tournament Stats"),
+								),
+								body: PointsTableTab(),
+							),
+						),
+					);
+				},
+			),
+		],
+	),
+
+
+
+      body: SingleChildScrollView(
+		child: Padding(
+        	padding: const EdgeInsets.all(16),
+				child: Column(
+					children: [
+												// 🔴 ONGOING MATCH CARD
+						if (hasOngoingMatch) ...[
+							Card(
+								color: Colors.green.shade50,
+								child: ListTile(
+									leading: const Icon(
+										Icons.play_circle_fill,
+										color: Colors.green,
+										size: 36,
+									),
+									title: const Text(
+										"Ongoing Match",
+										style: TextStyle(fontWeight: FontWeight.bold),
+									),
+									subtitle: const Text("Tap to resume live scoring"),
+									trailing: const Icon(Icons.arrow_forward_ios),
+									onTap: () {
+										Navigator.push(
+											context,
+											MaterialPageRoute(
+												builder: (_) => const MatchScreen(
+													isAdmin: true,
+													teamAName: "",
+													teamBName: "",
+													teamAPlayers: [],
+													teamBPlayers: [],
+												),
+											),
+										).then((_) {
+											// 🔁 refresh after coming back
+											_checkLiveMatch();
+										});
+									},
+								),
+							),
+							const Divider(height: 30),
+						],
+
+					// 🕘 MATCH HISTORY (SHOWS AFTER FIRST MATCH)
+					if (matchHistory.isNotEmpty) ...[
+						const Text(
+							"Completed Matches",
+							style: TextStyle(
+								fontSize: 18,
+								fontWeight: FontWeight.bold,
+							),
+						),
+
+						const SizedBox(height: 12),
+
+						ListView.builder(
+							shrinkWrap: true,
+							physics: const NeverScrollableScrollPhysics(),
+							itemCount: matchHistory.length,
+							itemBuilder: (context, index) {
+								final m = matchHistory[index];
+								return Card(
+									child: ListTile(
+										title: Text("${m.teamA} vs ${m.teamB}"),
+										subtitle: Text(
+											"${m.result}\n🏆 POTM: ${m.playerOfMatch}",
+										),
+									),
+								);
+							},
+						),
+
+						const Divider(height: 30),
+					],
+
+					// 🔽 TEAM A SELECTION
+					if (widget.isAdmin) ...[
+						// 🔽 TEAM A SELECTION
+						DropdownButton<String>(
+							isExpanded: true,
+							hint: const Text("Select Team A"),
+							value: teamA,
+							items: tournamentTeams.map((t) {
+								return DropdownMenuItem(
+									value: t.name,
+									child: Text(t.name),
+								);
+							}).toList(),
+							onChanged: (v) => setState(() => teamA = v),
+						),
+
+						const SizedBox(height: 12),
+
+						// 🔽 TEAM B SELECTION
+						DropdownButton<String>(
+							isExpanded: true,
+							hint: const Text("Select Team B"),
+							value: teamB,
+							items: tournamentTeams
+								.where((t) => t.name != teamA)
+								.map((t) {
+									return DropdownMenuItem(
+										value: t.name,
+										child: Text(t.name),
+									);
+								}).toList(),
+							onChanged: (v) => setState(() => teamB = v),
+						),
+
+						const SizedBox(height: 30),
+
+						// ▶ START MATCH
+						// ▶ START MATCH
+						ElevatedButton(
+							onPressed: teamA != null && teamB != null
+								? () async {
+										final t1 = tournamentTeams.firstWhere((t) => t.name == teamA);
+										final t2 = tournamentTeams.firstWhere((t) => t.name == teamB);
+
+										await Navigator.push(
+											context,
+											MaterialPageRoute(
+												builder: (_) => MatchScreen(
+													isAdmin: true,
+													teamAName: t1.name,
+													teamBName: t2.name,
+													teamAPlayers: t1.players,
+													teamBPlayers: t2.players,
+												),
+											),
+										);
+
+										// 🔁 refresh ongoing match state after return
+										_checkLiveMatch();
+									}
+								: null,
+							child: const Text("START MATCH"),
+						),
+
+					],
+				]
+			),
+		)
+
+      ),
+    );
+  }
+}
+
+class StatsTab extends StatelessWidget {
+	final _MatchScreenState? liveMatch;
+	const StatsTab({super.key, this.liveMatch});
+
+	@override
+	Widget build(BuildContext context) {
+		final stats = getOverallPlayerStats(liveMatch);
+
+		final topRuns = stats.entries.toList()
+			..sort((a, b) => b.value.runs.compareTo(a.value.runs));
+
+		final topWickets = stats.entries.toList()
+			..sort((a, b) => b.value.wickets.compareTo(a.value.wickets));
+
+		return SingleChildScrollView(
+			padding: const EdgeInsets.all(12),
+			child: Column(
+				crossAxisAlignment: CrossAxisAlignment.start,
+				children: [
+
+					/// 🏆 TOP RUN SCORERS
+					const Text(
+						"Top 5 Run Scorers",
+						style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+					),
+					const SizedBox(height: 8),
+
+					...topRuns.take(5).map((e) => ListTile(
+						title: Text(e.key),
+						trailing: Text("${e.value.runs} runs"),
+					)),
+
+					const Divider(height: 30),
+
+					/// 🎯 TOP WICKET TAKERS
+					const Text(
+						"Top 5 Wicket Takers",
+						style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+					),
+					const SizedBox(height: 8),
+
+					...topWickets.take(5).map((e) => ListTile(
+						title: Text(e.key),
+						trailing: Text("${e.value.wickets} wickets"),
+					)),
+				],
+			),
+		);
+	}
+}
+
+class PointsTableTab extends StatelessWidget {
+	@override
+	Widget build(BuildContext context) {
+		final table = getPointsTable();
+		final stats = getOverallPlayerStats(null);
+
+		final topRuns = stats.entries.toList()
+			..sort((a, b) => b.value.runs.compareTo(a.value.runs));
+
+		final topWickets = stats.entries.toList()
+			..sort((a, b) => b.value.wickets.compareTo(a.value.wickets));
+
+		return SingleChildScrollView(
+			padding: const EdgeInsets.all(12),
+			child: Column(
+				crossAxisAlignment: CrossAxisAlignment.start,
+				children: [
+
+					/// 📊 POINTS TABLE
+					const Text("Points Table",
+						style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+					const SizedBox(height: 8),
+
+					DataTable(
+						columns: const [
+							DataColumn(label: Text("Team")),
+							DataColumn(label: Text("P")),
+							DataColumn(label: Text("W")),
+							DataColumn(label: Text("L")),
+							DataColumn(label: Text("Pts")),
+						],
+						rows: table.values.map((t) => DataRow(cells: [
+							DataCell(Text(t.team)),
+							DataCell(Text("${t.played}")),
+							DataCell(Text("${t.won}")),
+							DataCell(Text("${t.lost}")),
+							DataCell(Text("${t.points}")),
+						])).toList(),
+					),
+
+					const Divider(height: 30),
+
+					/// 🏏 TOP RUN SCORERS
+					const Text("Top 5 Run Scorers",
+						style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+					...topRuns.take(5).map((e) =>
+						ListTile(title: Text(e.key), trailing: Text("${e.value.runs}"))
+					),
+
+					const Divider(height: 30),
+
+					/// 🎯 TOP WICKET TAKERS
+					const Text("Top 5 Wicket Takers",
+						style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+					...topWickets.take(5).map((e) =>
+						ListTile(title: Text(e.key), trailing: Text("${e.value.wickets}"))
+					),
+				],
+			),
+		);
+	}
+}
+
+
+/* ================= MODELS ================= */
+
+class BatterStats {
+  int runs = 0;
+  int balls = 0;
+  bool out = false;
+
+  BatterStats clone() => BatterStats()
+    ..runs = runs
+    ..balls = balls
+    ..out = out;
+
+  double get sr => balls == 0 ? 0 : (runs / balls) * 100;
+}
+
+class BowlerStats {
+  int runs = 0;
+  int balls = 0;
+  int wickets = 0;
+
+  BowlerStats clone() => BowlerStats()
+    ..runs = runs
+    ..balls = balls
+    ..wickets = wickets;
+
+  String get overs => "${balls ~/ 6}.${balls % 6}";
+}
+class Team {
+  final String name;
+  final List<String> players;
+
+  Team({required this.name, required this.players});
+}
+class MatchHistory {
+	final String teamA;
+	final String teamB;
+	final String result;
+	final String playerOfMatch;
+
+	MatchHistory({
+		required this.teamA,
+		required this.teamB,
+		required this.result,
+		required this.playerOfMatch,
+	});
+}
+
+
+class MatchSnapshot {
+  final int runs, wickets, balls;
+  final String? striker, nonStriker, bowler;
+  final Set<String> outBatters;
+  final Map<String, BatterStats> batStats;
+  final Map<String, BowlerStats> bowlStats;
+
+  MatchSnapshot({
+    required this.runs,
+    required this.wickets,
+    required this.balls,
+    required this.striker,
+    required this.nonStriker,
+    required this.bowler,
+    required this.outBatters,
+    required this.batStats,
+    required this.bowlStats,
+  });
+}
+
+
+
+final List<Team> tournamentTeams = [
+  Team(
+    name: "S N Puram XI",
+    players: [
+      "Player 1", "Player 2", "Player 3",
+      "Player 4", "Player 5"
+    ],
+  ),
+  Team(
+    name: "Ram Nagar XI",
+    players: [
+      "Player A", "Player B", "Player C",
+      "Player D", "Player E"
+    ],
+  ),
+  Team(
+    name: "Market Street XI",
+    players: [
+      "M1", "M2", "M3", "M4", "M5"
+    ],
+  ),
+  Team(
+    name: "Lake View XI",
+    players: [
+      "L1", "L2", "L3", "L4", "L5"
+    ],
+  ),
+];
+final List<MatchHistory> matchHistory = [];
+Future<void> saveMatchHistory() async {
+  final prefs = await SharedPreferences.getInstance();
+
+  final data = matchHistory.map((m) => {
+    "teamA": m.teamA,
+    "teamB": m.teamB,
+    "result": m.result,
+    "player": m.playerOfMatch,
+  }).toList();
+
+  prefs.setString("match_history", jsonEncode(data));
+}
+Future<void> saveGlobalPlayerStats() async {
+	final prefs = await SharedPreferences.getInstance();
+
+	final data = globalPlayerStats.map((player, stats) => MapEntry(
+		player,
+		{
+			"runs": stats.runs,
+			"wickets": stats.wickets,
+		},
+	));
+
+	prefs.setString("player_stats", jsonEncode(data));
+}
+Future<void> loadGlobalPlayerStats() async {
+	final prefs = await SharedPreferences.getInstance();
+	final raw = prefs.getString("player_stats");
+
+	if (raw == null) return;
+
+	final Map data = jsonDecode(raw);
+
+	globalPlayerStats.clear();
+	data.forEach((player, v) {
+		globalPlayerStats[player] = PlayerAggregate()
+			..runs = v["runs"]
+			..wickets = v["wickets"];
+	});
+}
+
+
+
+Future<void> clearMatchHistory() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove("match_history");
+  matchHistory.clear();
+}
+
+
+// ✅ TOP LEVEL FUNCTIONS (PLACE ABOVE MatchScreen)
+Map<String, dynamic> liveMatchToJson(_MatchScreenState s) {
+  return {
+    "runs": s.runs,
+    "wickets": s.wickets,
+    "balls": s.balls,
+    "maxOvers": s.maxOvers,
+    "target": s.target,
+    "secondInnings": s.secondInnings,
+    "inningsCompleted": s.inningsCompleted,
+	"tossWinner": s.tossWinner,
+	"tossDecision": s.tossDecision,
+	"result": s.result,
+	"isMatchTied": s.isMatchTied,
+
+
+
+    "teamAName": s.teamANameSaved,
+    "teamBName": s.teamBNameSaved,
+    "teamA": s.teamA,
+    "teamB": s.teamB,
+
+    "striker": s.striker,
+    "nonStriker": s.nonStriker,
+    "bowler": s.bowler,
+
+    "oversBalls": s.oversBalls,
+
+    "firstBattingTeam": s.firstBattingTeam,
+    "firstBowlingTeam": s.firstBowlingTeam,
+
+    "outBatters": s.outBatters.toList(),
+
+    // 🔹 CURRENT INNINGS (LIVE)
+    "batStats": s.batStats.map((k, v) => MapEntry(k, {
+      "runs": v.runs,
+      "balls": v.balls,
+      "out": v.out,
+    })),
+
+    "bowlStats": s.bowlStats.map((k, v) => MapEntry(k, {
+      "runs": v.runs,
+      "balls": v.balls,
+      "wickets": v.wickets,
+    })),
+
+    // ✅ CRITICAL FIX — SAVE INNINGS-WISE SCORECARDS
+    "batStats1": s.batStats1.map((k, v) => MapEntry(k, {
+      "runs": v.runs,
+      "balls": v.balls,
+      "out": v.out,
+    })),
+
+    "bowlStats1": s.bowlStats1.map((k, v) => MapEntry(k, {
+      "runs": v.runs,
+      "balls": v.balls,
+      "wickets": v.wickets,
+    })),
+
+    "batStats2": s.batStats2.map((k, v) => MapEntry(k, {
+      "runs": v.runs,
+      "balls": v.balls,
+      "out": v.out,
+    })),
+
+    "bowlStats2": s.bowlStats2.map((k, v) => MapEntry(k, {
+      "runs": v.runs,
+      "balls": v.balls,
+      "wickets": v.wickets,
+    })),
+  };
+}
+
+
+
+Future<void> saveLiveMatch(_MatchScreenState s) async {
+	final prefs = await SharedPreferences.getInstance();
+	prefs.setString("live_match", jsonEncode(liveMatchToJson(s)));
+}
+
+
+
+
+
+
+Future<Map<String, dynamic>?> loadLiveMatch() async {
+	final prefs = await SharedPreferences.getInstance();
+	final raw = prefs.getString("live_match");
+	if (raw == null) return null;
+	return jsonDecode(raw);
+}
+
+Future<void> restoreLiveMatch(_MatchScreenState s) async {
+	final data = await loadLiveMatch();
+	if (data == null) return;
+
+	s.teamANameSaved = data["teamAName"];
+	s.teamBNameSaved = data["teamBName"];
+	s.tossWinner = data["tossWinner"];
+	s.tossDecision = data["tossDecision"];
+
+
+	s.setState(() {
+		s.runs = data["runs"];
+		s.wickets = data["wickets"];
+		s.balls = data["balls"];
+		s.maxOvers = data["maxOvers"];
+		s.target = data["target"];
+		s.secondInnings = data["secondInnings"];
+		s.firstBattingTeam = data["firstBattingTeam"];
+		s.firstBowlingTeam = data["firstBowlingTeam"];
+		s.inningsCompleted = data["inningsCompleted"];
+
+		// 🔑 restore result safely
+		s.result = data["result"] ?? "";
+
+		s.teamA = List<String>.from(data["teamA"]);
+		s.teamB = List<String>.from(data["teamB"]);
+
+		// ✅ DERIVE TEAMS SAFELY AFTER RESUME
+		if (s.secondInnings) {
+			s.batters =
+				s.firstBowlingTeam == s.teamANameSaved
+					? s.teamA
+					: s.teamB;
+
+			s.bowlers =
+				s.firstBattingTeam == s.teamANameSaved
+					? s.teamA
+					: s.teamB;
+		} else {
+			s.batters =
+				s.firstBattingTeam == s.teamANameSaved
+					? s.teamA
+					: s.teamB;
+
+			s.bowlers =
+				s.firstBowlingTeam == s.teamANameSaved
+					? s.teamA
+					: s.teamB;
+		}
+
+		s.striker = data["striker"];
+		s.nonStriker = data["nonStriker"];
+		s.bowler = data["bowler"];
+
+		s.oversBalls = (data["oversBalls"] as List)
+			.map((o) => List<String>.from(o))
+			.toList();
+
+		s.outBatters = Set<String>.from(data["outBatters"]);
+
+		// 🔹 CURRENT INNINGS (LIVE)
+		s.batStats = (data["batStats"] as Map).map(
+			(k, v) => MapEntry(
+				k,
+				BatterStats()
+					..runs = v["runs"]
+					..balls = v["balls"]
+					..out = v["out"],
+			),
+		);
+
+		s.bowlStats = (data["bowlStats"] as Map).map(
+			(k, v) => MapEntry(
+				k,
+				BowlerStats()
+					..runs = v["runs"]
+					..balls = v["balls"]
+					..wickets = v["wickets"],
+			),
+		);
+
+		// ✅ RESTORE 1st INNINGS SCORECARD
+		if (data["batStats1"] != null) {
+			s.batStats1 = (data["batStats1"] as Map).map(
+				(k, v) => MapEntry(
+					k,
+					BatterStats()
+						..runs = v["runs"]
+						..balls = v["balls"]
+						..out = v["out"],
+				),
+			);
+		}
+
+		if (data["bowlStats1"] != null) {
+			s.bowlStats1 = (data["bowlStats1"] as Map).map(
+				(k, v) => MapEntry(
+					k,
+					BowlerStats()
+						..runs = v["runs"]
+						..balls = v["balls"]
+						..wickets = v["wickets"],
+				),
+			);
+		}
+
+		// ✅ RESTORE 2nd INNINGS SCORECARD
+		if (data["batStats2"] != null) {
+			s.batStats2 = (data["batStats2"] as Map).map(
+				(k, v) => MapEntry(
+					k,
+					BatterStats()
+						..runs = v["runs"]
+						..balls = v["balls"]
+						..out = v["out"],
+				),
+			);
+		}
+
+		if (data["bowlStats2"] != null) {
+			s.bowlStats2 = (data["bowlStats2"] as Map).map(
+				(k, v) => MapEntry(
+					k,
+					BowlerStats()
+						..runs = v["runs"]
+						..balls = v["balls"]
+						..wickets = v["wickets"],
+				),
+			);
+		}
+
+		// ✅ allow selection after resume
+		s.setupSaved = true;
+
+		// 🔔 Force innings popup again after resume
+		if (s.inningsCompleted && !s.secondInnings) {
+			s.inningsPopupShown = true;
+		}
+	});
+}
+
+
+
+
+Future<void> clearLiveMatch() async {
+	final prefs = await SharedPreferences.getInstance();
+	prefs.remove("live_match");
+}
+
+Future<bool> hasLiveMatch() async {
+	final prefs = await SharedPreferences.getInstance();
+	return prefs.containsKey("live_match");
+}
+
+
+Future<void> loadMatchHistory() async {
+  final prefs = await SharedPreferences.getInstance();
+  final raw = prefs.getString("match_history");
+
+  if (raw == null) return;
+
+  final List list = jsonDecode(raw);
+
+  matchHistory.clear();
+  for (var m in list) {
+    matchHistory.add(
+      MatchHistory(
+        teamA: m["teamA"],
+        teamB: m["teamB"],
+        result: m["result"],
+        playerOfMatch: m["player"],
+      ),
+    );
+  }
+}
+
+class PlayerAggregate {
+	int runs = 0;
+	int wickets = 0;
+}
+
+class PointsTableRow {
+	String team;
+	int played = 0;
+	int won = 0;
+	int lost = 0;
+	int points = 0;
+
+	PointsTableRow(this.team);
+}
+
+
+Map<String, PlayerAggregate> getOverallPlayerStats(_MatchScreenState? live) {
+	final Map<String, PlayerAggregate> map = {};
+
+	// ✅ Load completed matches stats
+	globalPlayerStats.forEach((player, stats) {
+		map[player] = PlayerAggregate()
+			..runs = stats.runs
+			..wickets = stats.wickets;
+	});
+
+	// ✅ Add live match stats if available
+	if (live != null) {
+		void addBat(Map<String, BatterStats> stats) {
+			stats.forEach((player, s) {
+				map.putIfAbsent(player, () => PlayerAggregate());
+				map[player]!.runs += s.runs;
+			});
+		}
+
+		void addBowl(Map<String, BowlerStats> stats) {
+			stats.forEach((player, s) {
+				map.putIfAbsent(player, () => PlayerAggregate());
+				map[player]!.wickets += s.wickets;
+			});
+		}
+
+		addBat(live.batStats1);
+		addBat(live.batStats2);
+		addBat(live.batStats);
+
+		addBowl(live.bowlStats1);
+		addBowl(live.bowlStats2);
+		addBowl(live.bowlStats);
+	}
+
+	return map;
+}
+
+
+Map<String, PointsTableRow> getPointsTable() {
+	final Map<String, PointsTableRow> table = {};
+
+	void ensureTeam(String name) {
+		table.putIfAbsent(name, () => PointsTableRow(name));
+	}
+
+	for (final m in matchHistory) {
+		ensureTeam(m.teamA);
+		ensureTeam(m.teamB);
+
+		table[m.teamA]!.played++;
+		table[m.teamB]!.played++;
+
+		if (m.result.contains("won")) {
+			table[m.teamA]!.won++;
+			table[m.teamA]!.points += 2;
+
+			table[m.teamB]!.lost++;
+		} else {
+			table[m.teamB]!.won++;
+			table[m.teamB]!.points += 2;
+
+			table[m.teamA]!.lost++;
+		}
+	}
+
+	return table;
+}
+
+
+
+class MatchScreen extends StatefulWidget {
+  final bool isAdmin;
+  final String teamAName;
+  final String teamBName;
+  final List<String> teamAPlayers;
+  final List<String> teamBPlayers;
+
+
+  const MatchScreen({super.key, required this.isAdmin,required this.teamAName,required this.teamBName,required this.teamAPlayers,required this.teamBPlayers,});
+
+  @override
+  State<MatchScreen> createState() => _MatchScreenState();
+}
+
+/* ================= MATCH SCREEN ================= */
+
+
+class _MatchScreenState extends State<MatchScreen> {
+	String? teamANameSaved;
+	String? teamBNameSaved;
+
+
+		@override
+		void initState() {
+			super.initState();
+
+			teamANameSaved  = widget.teamAName;
+			teamBNameSaved  = widget.teamBName;
+
+			teamA = List.from(widget.teamAPlayers);
+			teamB = List.from(widget.teamBPlayers);
+
+
+
+			Future.microtask(() async {
+				if (!mounted) return;
+
+				if (await hasLiveMatch()) {
+					await restoreLiveMatch(this); // setupSaved handled there
+
+					// 🔔 AUTO-HINT IF SELECTION IS MISSING AFTER RESUME
+					if (widget.isAdmin &&
+						(striker == null || nonStriker == null || bowler == null)) {
+						ScaffoldMessenger.of(context).showSnackBar(
+							const SnackBar(
+								content: Text(
+									"Please reselect striker / bowler to continue",
+								),
+							),
+						);
+					}
+
+					// ✅ SHOW START 2ND INNINGS / UNDO POPUP AFTER RESUME
+					if (widget.isAdmin &&
+						inningsCompleted &&
+						!secondInnings &&
+						!inningsPopupShown) {
+						Future.microtask(showInningsCompletePopup);
+					}
+
+				} else if (widget.isAdmin) {
+					showTossPopup();
+				}
+			});
+		}
+	
+
+
+
+
+
+
+  @override
+  void dispose() {
+    batCtrl.dispose();
+    bowlCtrl.dispose();
+    oversCtrl.dispose();
+    super.dispose();
+  }
+	
+  final batCtrl = TextEditingController();
+  final bowlCtrl = TextEditingController();
+  final oversCtrl = TextEditingController();
+  List<List<String>> oversBalls = [[]];
+    // 🔹 Scorecard innings control
+  int selectedInnings = 1;
+
+  // 🔹 1st innings stats
+  Map<String, BatterStats> batStats1 = {};
+  Map<String, BowlerStats> bowlStats1 = {};
+
+  // 🔹 2nd innings stats
+  Map<String, BatterStats> batStats2 = {};
+  Map<String, BowlerStats> bowlStats2 = {};
+
+
+
+
+  List<String> teamA = [];
+  List<String> teamB = [];
+  List<String> batters = [];
+  List<String> bowlers = [];
+
+  String? striker, nonStriker, bowler;
+  Set<String> outBatters = {};
+
+  int runs = 0, wickets = 0, balls = 0;
+  int maxOvers = 0, target = 0;
+  bool secondInnings = false;
+  bool inningsCompleted = false;
+  String result = "";
+  bool isMatchTied = false;
+  bool tiePopupShown = false;
+
+  bool inningsPopupShown = false;
+  String? tossWinner;
+  String? tossDecision; // "BAT" or "BOWL"
+  String? firstBattingTeam;
+  String? firstBowlingTeam;
+
+
+
+
+  
+
+	// 🏆 Player of the Match
+	String? playerOfMatch;
+
+
+  Map<String, BatterStats> batStats = {};
+  Map<String, BowlerStats> bowlStats = {};
+
+  final List<MatchSnapshot> history = [];
+  bool setupSaved = false;
+
+  bool get canScore =>
+      widget.isAdmin &&
+      striker != null &&
+      nonStriker != null &&
+      bowler != null &&
+      !inningsCompleted &&
+      result.isEmpty;
+
+  String get overs => "${balls ~/ 6}.${balls % 6}";
+
+  /* ================= RUN RATE CALCULATIONS ================= */
+
+  double get currentRunRate =>
+      balls == 0 ? 0 : runs / (balls / 6);
+
+  double get requiredRunRate {
+    if (!secondInnings) return 0;
+    final remainingBalls = (maxOvers * 6) - balls;
+    if (remainingBalls <= 0) return 0;
+    final remainingRuns = target - runs;
+    return remainingRuns <= 0 ? 0 : remainingRuns / (remainingBalls / 6);
+  }
+
+  /* ================= UNDO ================= */
+
+  void saveSnapshot() {
+    history.add(MatchSnapshot(
+      runs: runs,
+      wickets: wickets,
+      balls: balls,
+      striker: striker,
+      nonStriker: nonStriker,
+      bowler: bowler,
+      outBatters: {...outBatters},
+      batStats: batStats.map((k, v) => MapEntry(k, v.clone())),
+      bowlStats: bowlStats.map((k, v) => MapEntry(k, v.clone())),
+    ));
+  }
+	void undo() {
+		if (history.isEmpty) return;
+
+		final s = history.removeLast();
+		setState(() {
+
+			// ✅ Reset popup only if undoing 1st innings end
+			if (inningsCompleted && !secondInnings) {
+				inningsCompleted = false;
+				inningsPopupShown = false;
+			}
+
+			runs = s.runs;
+			wickets = s.wickets;
+			balls = s.balls;
+			striker = s.striker;
+			nonStriker = s.nonStriker;
+			bowler = s.bowler;
+			outBatters = {...s.outBatters};
+			batStats = s.batStats.map((k, v) => MapEntry(k, v.clone()));
+			bowlStats = s.bowlStats.map((k, v) => MapEntry(k, v.clone()));
+
+			// ✅ FIX over-boundary undo
+			if (oversBalls.isNotEmpty) {
+				if (oversBalls.last.isEmpty && oversBalls.length > 1) {
+					oversBalls.removeLast();
+				}
+				if (oversBalls.last.isNotEmpty) {
+					oversBalls.last.removeLast();
+				}
+			}
+			
+
+		});
+		saveLiveMatch(this);
+	}
+
+  /* ================= HELPERS ================= */
+
+  void swapStrike() {
+    final t = striker;
+    striker = nonStriker;
+    nonStriker = t;
+  }
+  void handleOverCompletion() {
+		if (balls > 0 && balls % 6 == 0) {
+			oversBalls.add([]);   // start new over
+			swapStrike();         // change strike
+			bowler = null;        // force new bowler selection
+		}
+	}
+  	void showStrikerOutDialog(String outPlayer) {
+		showDialog(
+			context: context,
+			builder: (ctx) => AlertDialog(
+				title: const Text("WICKET"),
+				content: Text("$outPlayer got out"),
+				actions: [
+					ElevatedButton(
+						child: const Text("OK"),
+						onPressed: () {
+							Navigator.pop(ctx);
+							selectNextBatsman(); // ✅ FIX
+						},
+					),
+				],
+			),
+		);
+	}
+
+  void selectNextBatsman() {
+		selectPlayer(
+			batters.where((p) =>
+				!outBatters.contains(p) &&
+				p != nonStriker
+			).toList(),
+			(p) => setState(() => striker = p),
+		);
+	}
+
+		void showMatchTiedPopup() {
+		showDialog(
+			context: context,
+			barrierDismissible: false,
+			builder: (_) => AlertDialog(
+				title: const Text("Match Tied 🤝"),
+				content: const Text(
+					"The match has ended in a tie.\nWhat would you like to do?",
+				),
+				actions: [
+
+					/// 🔙 UNDO
+					TextButton.icon(
+						icon: const Icon(Icons.undo),
+						label: const Text("UNDO LAST BALL"),
+						onPressed: history.isNotEmpty
+							? () {
+									Navigator.pop(context);
+									setState(() {
+										isMatchTied = false;
+										inningsCompleted = false;
+										tiePopupShown = false;
+										result = "";
+									});
+									undo();
+								}
+							: null,
+					),
+
+					/// 🔥 SUPER OVER
+					ElevatedButton.icon(
+						icon: const Icon(Icons.local_fire_department),
+						label: const Text("SUPER OVER"),
+						onPressed: () {
+							Navigator.pop(context);
+							startSuperOver();
+						},
+					),
+
+					/// ✅ FINISH
+					ElevatedButton.icon(
+						icon: const Icon(Icons.flag),
+						label: const Text("FINISH MATCH"),
+						style: ElevatedButton.styleFrom(
+							backgroundColor: Colors.green,
+						),
+						onPressed: () async {
+							Navigator.pop(context);
+							await clearLiveMatch();
+
+							if (!mounted) return;
+							Navigator.pushAndRemoveUntil(
+								context,
+								MaterialPageRoute(
+									builder: (_) => const ModeSelectScreen(),
+								),
+								(route) => false,
+							);
+						},
+					),
+				],
+			),
+		);
+	}
+
+	void showInningsCompletePopup() {
+			showDialog(
+				context: context,
+				barrierDismissible: false,
+				builder: (_) => AlertDialog(
+					title: const Text("1st Innings Completed"),
+					content: const Text(
+						"You can start the 2nd innings now or undo the last ball if needed.",
+					),
+					actions: [
+						TextButton.icon(
+							onPressed: history.isNotEmpty
+								? () {
+										Navigator.pop(context);
+										undo();
+									}
+								: null,
+							icon: const Icon(Icons.undo),
+							label: const Text("UNDO LAST BALL"),
+						),
+						ElevatedButton.icon(
+							onPressed: () {
+								Navigator.pop(context);
+								startSecondInnings();
+							},
+							icon: const Icon(Icons.play_arrow),
+							label: const Text("START 2nd INNINGS"),
+						),
+					],
+				),
+			);
+		}
+    	void showOversSetupPopup() {
+		showDialog(
+			context: context,
+			barrierDismissible: false,
+			builder: (_) => AlertDialog(
+				title: const Text("Set Match Overs"),
+				content: TextField(
+					controller: oversCtrl,
+					keyboardType: TextInputType.number,
+					decoration: const InputDecoration(
+						labelText: "Total Overs",
+					),
+				),
+				actions: [
+					ElevatedButton(
+						onPressed: () {
+							final o = int.tryParse(oversCtrl.text) ?? 0;
+							if (o > 0) {
+								setState(() {
+									maxOvers = o;
+									setupSaved = true;
+								});
+								Navigator.pop(context);
+							}
+						},
+						child: const Text("START MATCH"),
+					),
+				],
+			),
+		);
+	}
+		void showTossPopup() {
+			showDialog(
+				context: context,
+				barrierDismissible: false,
+				builder: (_) => StatefulBuilder(
+					builder: (context, setD) {
+						return AlertDialog(
+							title: const Text("Match Toss"),
+							content: Column(
+								mainAxisSize: MainAxisSize.min,
+								children: [
+
+									// 🪙 Toss Winner
+									DropdownButton<String>(
+										isExpanded: true,
+										hint: const Text("Who won the toss?"),
+										value: tossWinner,
+										items: [
+											widget.teamAName,
+											widget.teamBName,
+										].map((t) {
+											return DropdownMenuItem(
+												value: t,
+												child: Text(t),
+											);
+										}).toList(),
+										onChanged: (v) => setD(() => tossWinner = v),
+									),
+
+									const SizedBox(height: 12),
+
+									// ⚖️ Decision
+									DropdownButton<String>(
+										isExpanded: true,
+										hint: const Text("Decision"),
+										value: tossDecision,
+										items: const [
+											DropdownMenuItem(value: "BAT", child: Text("Bat")),
+											DropdownMenuItem(value: "BOWL", child: Text("Bowl")),
+										],
+										onChanged: (v) => setD(() => tossDecision = v),
+									),
+								],
+							),
+							actions: [
+								ElevatedButton(
+									onPressed: tossWinner != null && tossDecision != null
+										? () {
+												applyTossResult();
+												Navigator.pop(context);
+											}
+										: null,
+									child: const Text("CONFIRM"),
+								),
+							],
+						);
+					},
+				),
+			);
+		}
+
+		void applyTossResult() {
+			setState(() {
+
+				if (tossDecision == "BAT") {
+					firstBattingTeam =
+						tossWinner == teamANameSaved
+							? teamANameSaved
+							: teamBNameSaved;
+
+					firstBowlingTeam =
+						tossWinner == teamANameSaved
+							? teamBNameSaved
+							: teamANameSaved;
+				} else {
+					firstBowlingTeam =
+						tossWinner == teamANameSaved
+							? teamANameSaved
+							: teamBNameSaved;
+
+					firstBattingTeam =
+						tossWinner == teamANameSaved
+							? teamBNameSaved
+							: teamANameSaved;
+				}
+
+				// ✅ Assign players using ONE source of truth
+				batters =
+					firstBattingTeam == teamANameSaved
+						? teamA
+						: teamB;
+
+				bowlers =
+					firstBowlingTeam == teamANameSaved
+						? teamA
+						: teamB;
+
+				batStats = {
+					for (var p in batters) p: BatterStats()
+				};
+
+				Future.microtask(showOversSetupPopup);
+				setupSaved = true;
+			});
+		}
+
+		
+
+
+
+  
+
+  void selectPlayer(List<String> list, Function(String) cb) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text("Select Player"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: list
+              .where((p) => !outBatters.contains(p))
+              .map((p) => ListTile(
+                    title: Text(p),
+                    onTap: () {
+                      setState(() => cb(p));
+                      Navigator.pop(context);
+                    },
+                  ))
+              .toList(),
+        ),
+      ),
+    );
+  }
+	Future<void> checkInningsEnd() async {
+		// 🟢 END OF 1st INNINGS
+		if (!secondInnings && (balls >= maxOvers * 6 || wickets == 10)) {
+			inningsCompleted = true;
+			target = runs + 1;
+
+			// Freeze 1st innings scorecard
+			batStats1 = Map.from(batStats);
+			bowlStats1 = Map.from(bowlStats);
+			selectedInnings = 1;
+
+			if (widget.isAdmin && !inningsPopupShown) {
+				inningsPopupShown = true;
+				Future.microtask(showInningsCompletePopup);
+			}
+			return;
+		}
+
+		// 🟢 END OF 2nd INNINGS
+		if (secondInnings &&
+			(balls >= maxOvers * 6 || wickets == 10 || runs >= target)) {
+
+			// 🟡 MATCH TIED
+			if (runs == target - 1) {
+				setState(() {
+					inningsCompleted = true;
+					isMatchTied = true;
+					result = "Match Tied";
+				});
+
+				if (widget.isAdmin && !tiePopupShown) {
+					tiePopupShown = true;
+					Future.microtask(showMatchTiedPopup);
+				}
+				return;
+			}
+
+			// 🟢 NORMAL RESULT
+			setState(() {
+				inningsCompleted = true;
+
+				final winningTeam =
+					runs >= target
+						? firstBowlingTeam
+						: firstBattingTeam;
+
+				result = "$winningTeam won";
+
+				batStats2 = Map.from(batStats);
+				bowlStats2 = Map.from(bowlStats);
+			});
+
+			playerOfMatch = getSuggestedPlayerOfMatch();
+
+			matchHistory.add(
+				MatchHistory(
+					teamA: teamANameSaved!,
+					teamB: teamBNameSaved!,
+					result: result,
+					playerOfMatch: playerOfMatch!,
+				),
+			);
+
+			saveMatchHistory();
+			saveMatchPlayerStats();
+			await saveGlobalPlayerStats();
+			clearLiveMatch();
+		}
+	}
+
+
+	void saveMatchPlayerStats() {
+		void addBat(Map<String, BatterStats> stats) {
+			stats.forEach((player, s) {
+				globalPlayerStats.putIfAbsent(player, () => PlayerAggregate());
+				globalPlayerStats[player]!.runs += s.runs;
+			});
+		}
+
+		void addBowl(Map<String, BowlerStats> stats) {
+			stats.forEach((player, s) {
+				globalPlayerStats.putIfAbsent(player, () => PlayerAggregate());
+				globalPlayerStats[player]!.wickets += s.wickets;
+			});
+		}
+
+		addBat(batStats1);
+		addBat(batStats2);
+		addBowl(bowlStats1);
+		addBowl(bowlStats2);
+	}
+
+
+	
+		void startSecondInnings() {
+		setState(() {
+			secondInnings = true;
+			inningsCompleted = false;
+			inningsPopupShown = false;
+
+			runs = 0;
+			wickets = 0;
+			balls = 0;
+
+			striker = null;
+			nonStriker = null;
+			bowler = null;
+
+			outBatters.clear();
+			history.clear();
+			oversBalls = [[]];
+
+			batters =
+				firstBowlingTeam == teamANameSaved
+					? teamA
+					: teamB;
+
+			bowlers =
+				firstBattingTeam == teamANameSaved
+					? teamA
+					: teamB;
+
+			batStats = {
+				for (var p in batters) p: BatterStats()
+			};
+
+			bowlStats = {};
+			selectedInnings = 2;
+		});
+	}
+		void startSuperOver() {
+		setState(() {
+			isMatchTied = false;
+			tiePopupShown = false;
+			inningsCompleted = false;
+			result = "";
+
+			// Reset scores
+			runs = 0;
+			wickets = 0;
+			balls = 0;
+
+			// Super Over = 1 over
+			maxOvers = 1;
+			target = 0;
+			secondInnings = false;
+
+			striker = null;
+			nonStriker = null;
+			bowler = null;
+
+			outBatters.clear();
+			history.clear();
+			oversBalls = [[]];
+
+			batStats = {
+				for (var p in batters) p: BatterStats()
+			};
+			bowlStats = {};
+		});
+
+		Future.microtask(showOversSetupPopup);
+	}
+
+
+
+
+
+
+	void wide() {
+		if (!canScore) return;
+		saveSnapshot();
+
+		setState(() {
+			 // ✅ wide gives 1 run
+
+			bowlStats.putIfAbsent(bowler!, () => BowlerStats());
+			bowlStats[bowler!]!.runs++;
+
+
+			oversBalls.last.add("WD");
+			
+
+
+		});
+		saveLiveMatch(this);
+
+	}
+
+
+	void noBall() {
+		if (!canScore) return;
+
+		int r = 0;
+		showDialog(
+			context: context,
+			builder: (ctx) => AlertDialog(
+				title: const Text("NO BALL"),
+				content: TextField(
+					keyboardType: TextInputType.number,
+					decoration: const InputDecoration(labelText: "Runs off bat"),
+					onChanged: (v) => r = int.tryParse(v) ?? 0,
+				),
+				actions: [
+					ElevatedButton(
+						child: const Text("OK"),
+						onPressed: () {
+							saveSnapshot();
+							setState(() {
+								runs += r; // ✅ no-ball extra + bat runs
+
+								batStats[striker!]!.runs += r;
+
+								bowlStats.putIfAbsent(bowler!, () => BowlerStats());
+								bowlStats[bowler!]!.runs += r;
+
+								if (r.isOdd) swapStrike();
+
+								oversBalls.last.add("NB");
+							});
+							saveLiveMatch(this);
+							Navigator.pop(ctx);
+						},
+					)
+				],
+			),
+			
+
+		);
+
+	}
+
+	void normalWicket() {
+		if (!canScore) return;
+		saveSnapshot();
+
+		final String outPlayer = striker!;
+
+		setState(() {
+			balls++;
+			wickets++;
+
+			batStats[outPlayer]!.out = true;
+			outBatters.add(outPlayer);
+
+			bowlStats.putIfAbsent(bowler!, () => BowlerStats());
+			bowlStats[bowler!]!.balls++;
+			bowlStats[bowler!]!.wickets++;
+
+			striker = null;
+
+			handleOverCompletion();
+
+			oversBalls.last.add("W");
+			
+
+		});
+		checkInningsEnd();
+		saveLiveMatch(this);
+
+
+		// 🔔 Show alert & pick next batsman
+		showStrikerOutDialog(outPlayer);
+	}
+
+
+
+
+	void runOut() {
+		if (!canScore) return;
+
+		int r = 0;
+		String outPlayer = striker!;
+
+		showDialog(
+			context: context,
+			builder: (ctx) => StatefulBuilder(
+				builder: (context, setD) {
+					return AlertDialog(
+						title: const Text("RUN OUT"),
+						content: Column(
+							mainAxisSize: MainAxisSize.min,
+							children: [
+								TextField(
+									keyboardType: TextInputType.number,
+									decoration: const InputDecoration(
+										labelText: "Runs completed",
+									),
+									onChanged: (v) =>
+										setD(() => r = int.tryParse(v) ?? 0),
+								),
+								DropdownButton<String>(
+									value: outPlayer,
+									isExpanded: true,
+									items: [
+										DropdownMenuItem(
+											value: striker!,
+											child: Text(striker!),
+										),
+										DropdownMenuItem(
+											value: nonStriker!,
+											child: Text(nonStriker!),
+										),
+									],
+									onChanged: (v) =>
+										setD(() => outPlayer = v!),
+								),
+							],
+						),
+						actions: [
+							ElevatedButton(
+								child: const Text("OK"),
+								onPressed: () {
+									saveSnapshot();
+									setState(() {
+										runs += r;
+										balls++;
+
+										batStats[striker!]!.runs += r;
+										batStats[striker!]!.balls++;
+
+										wickets++;
+										batStats[outPlayer]!.out = true;
+										outBatters.add(outPlayer);
+
+										bowlStats.putIfAbsent(
+											bowler!,
+											() => BowlerStats(),
+										);
+										bowlStats[bowler!]!.balls++;
+										bowlStats[bowler!]!.wickets++;
+
+										if (r.isOdd) swapStrike();
+										if (outPlayer == striker) {
+											striker = null;
+										}
+
+										handleOverCompletion();
+
+										oversBalls.last.add("RO");
+									});
+									checkInningsEnd();
+
+									saveLiveMatch(this);
+
+									Navigator.pop(ctx);
+								},
+							)
+						],
+					);
+					
+				},
+			),
+		);
+	}
+	void addRun(int r) {
+		if (!canScore) return;
+		saveSnapshot();
+
+		setState(() {
+			runs += r;
+			balls++;
+
+			batStats[striker!]!.runs += r;
+			batStats[striker!]!.balls++;
+
+			bowlStats.putIfAbsent(bowler!, () => BowlerStats());
+			bowlStats[bowler!]!.runs += r;
+			bowlStats[bowler!]!.balls++;
+
+			if (r.isOdd) swapStrike();
+
+			
+
+			oversBalls.last.add(r.toString());
+            handleOverCompletion();
+			
+			
+
+
+		});
+		checkInningsEnd();
+		saveLiveMatch(this);
+	}
+		// 🏆 Collect all players who played
+		List<String> getAllMatchPlayers() {
+			final players = <String>{};
+
+			players.addAll(batStats1.keys);
+			players.addAll(bowlStats1.keys);
+			players.addAll(batStats2.keys);
+			players.addAll(bowlStats2.keys);
+
+			return players.toList();
+		}
+
+		// 🧮 Calculate performance points
+		int calculatePlayerPoints(String player) {
+			int points = 0;
+
+			for (var stats in [batStats1, batStats2]) {
+				if (stats.containsKey(player)) {
+					final b = stats[player]!;
+					points += b.runs;
+					if (!b.out) points += 5;
+					if (b.sr > 150) points += 10;
+				}
+			}
+
+			for (var stats in [bowlStats1, bowlStats2]) {
+				if (stats.containsKey(player)) {
+					final bw = stats[player]!;
+					points += bw.wickets * 25;
+				}
+			}
+
+			return points;
+		}
+
+		String getSuggestedPlayerOfMatch() {
+			String best = "";
+			int maxPoints = -1;
+
+			for (var p in getAllMatchPlayers()) {
+				final pts = calculatePlayerPoints(p);
+				if (pts > maxPoints) {
+					maxPoints = pts;
+					best = p;
+				}
+			}
+			return best;
+		}
+
+				BatterStats? getPlayerBattingStats(String player) {
+			BatterStats total = BatterStats();
+			bool played = false;
+
+			for (var stats in [batStats1, batStats2]) {
+				if (stats.containsKey(player)) {
+					final b = stats[player]!;
+					total.runs += b.runs;
+					total.balls += b.balls;
+					total.out = b.out;
+					played = true;
+				}
+			}
+			return played ? total : null;
+		}
+
+				// 🏏 Highest Run Scorer
+		MapEntry<String, int>? getHighestRunScorer() {
+			int maxRuns = -1;
+			String bestPlayer = "";
+
+			for (var stats in [batStats1, batStats2]) {
+				for (var entry in stats.entries) {
+					if (entry.value.runs > maxRuns) {
+						maxRuns = entry.value.runs;
+						bestPlayer = entry.key;
+					}
+				}
+			}
+
+			return maxRuns >= 0 ? MapEntry(bestPlayer, maxRuns) : null;
+		}
+
+		// 🎯 Highest Wicket Taker
+		MapEntry<String, int>? getHighestWicketTaker() {
+			int maxWickets = -1;
+			String bestPlayer = "";
+
+			for (var stats in [bowlStats1, bowlStats2]) {
+				for (var entry in stats.entries) {
+					if (entry.value.wickets > maxWickets) {
+						maxWickets = entry.value.wickets;
+						bestPlayer = entry.key;
+					}
+				}
+			}
+
+			return maxWickets >= 0 ? MapEntry(bestPlayer, maxWickets) : null;
+		}
+		
+
+		BowlerStats? getPlayerBowlingStats(String player) {
+			BowlerStats total = BowlerStats();
+			bool bowled = false;
+
+			for (var stats in [bowlStats1, bowlStats2]) {
+				if (stats.containsKey(player)) {
+					final bw = stats[player]!;
+					total.runs += bw.runs;
+					total.balls += bw.balls;
+					total.wickets += bw.wickets;
+					bowled = true;
+				}
+			}
+			return bowled ? total : null;
+		}
+
+
+
+
+
+
+
+  /* ================= UI ================= */
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isFirstInningsView = selectedInnings == 1;
+
+
+		final Map<String, BatterStats> displayBatStats =
+	    selectedInnings == 1 
+          ? (batStats1.isNotEmpty ? batStats1 : batStats)
+          : (batStats2.isNotEmpty ? batStats2 : batStats);
+
+
+
+		final Map<String, BowlerStats> displayBowlStats =
+	    selectedInnings == 1 
+          ? (bowlStats1.isNotEmpty ? bowlStats1 : bowlStats)
+          : (bowlStats2.isNotEmpty ? bowlStats2 : bowlStats);
+
+
+
+
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text("Cricket Match"),
+          bottom: const TabBar(tabs: [
+            Tab(text: "LIVE"),
+            Tab(text: "SCORECARD"),
+			Tab(text: "HIGHLIGHTS"),
+          ]),
+        ),
+        				body: TabBarView(
+                  children: [
+
+						/// LIVE TAB
+						SingleChildScrollView(
+							padding: const EdgeInsets.all(12),
+							child: Column(
+								crossAxisAlignment: CrossAxisAlignment.start,
+																children: [
+
+									
+                  
+
+
+									const Divider(),
+									if (tossWinner != null && tossDecision != null)
+											Text(
+												"Toss: $tossWinner chose to $tossDecision",
+												style: const TextStyle(
+													fontWeight: FontWeight.w600,
+												),
+											),
+																	// 🏏 MATCH INFO
+								Card(
+									elevation: 2,
+									child: Padding(
+										padding: const EdgeInsets.all(10),
+										child: Column(
+											children: [
+												Text(
+													"${teamANameSaved ?? ''}  vs  ${teamBNameSaved ?? ''}",
+													style: const TextStyle(
+														fontSize: 18,
+														fontWeight: FontWeight.bold,
+													),
+												),
+												const SizedBox(height: 6),
+												if (tossWinner != null && tossDecision != null)
+													Text(
+														"Toss: $tossWinner won and chose to $tossDecision",
+														style: const TextStyle(fontSize: 14),
+													),
+											],
+										),
+									),
+								),
+
+								const SizedBox(height: 10),
+
+									Text("$runs / $wickets", style: const TextStyle(fontSize: 30)),
+									Text("Overs: $overs / $maxOvers"),
+									const SizedBox(height: 6),
+
+									Text(
+										"Batting: ${secondInnings ? firstBowlingTeam : firstBattingTeam}",
+										style: const TextStyle(fontWeight: FontWeight.w600),
+									),
+
+									Text(
+										"Bowling: ${secondInnings ? firstBattingTeam : firstBowlingTeam}",
+										style: const TextStyle(fontWeight: FontWeight.w600),
+									),
+
+									Text("CRR: ${currentRunRate.toStringAsFixed(2)}"),
+									if (secondInnings) Text("Target: $target"),
+									if (secondInnings)
+										Text("RRR: ${requiredRunRate.toStringAsFixed(2)}"),
+
+									if (result.isNotEmpty)
+										Text(
+											result,
+											style: const TextStyle(
+												fontSize: 18,
+												fontWeight: FontWeight.bold,
+												color: Colors.green,
+											),
+										),
+																		if (widget.isAdmin && inningsCompleted) ...[
+										const SizedBox(height: 12),
+
+										Row(
+											mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+											children: [
+
+												/// 🔙 UNDO LAST BALL
+												ElevatedButton.icon(
+													icon: const Icon(Icons.undo),
+													label: const Text("UNDO LAST BALL"),
+													style: ElevatedButton.styleFrom(
+														backgroundColor: Colors.orange,
+													),
+													onPressed: history.isNotEmpty
+														? () {
+																setState(() {
+																	// 🔁 Clear result & reopen match
+																	result = "";
+																	inningsCompleted = false;
+																});
+																undo();
+															}
+														: null,
+												),
+
+												/// ✅ FINISH MATCH
+												ElevatedButton.icon(
+													icon: const Icon(Icons.flag),
+													label: const Text("FINISH MATCH"),
+													style: ElevatedButton.styleFrom(
+														backgroundColor: Colors.green,
+													),
+													onPressed: () async {
+														await clearLiveMatch();
+
+														if (!mounted) return;
+														Navigator.pushAndRemoveUntil(
+															context,
+															MaterialPageRoute(
+																builder: (_) => const ModeSelectScreen(),
+															),
+															(route) => false,
+														);
+													},
+												),
+											],
+										),
+									],
+
+
+									
+
+    								
+
+
+
+
+
+									const SizedBox(height: 8),
+									Text("Striker: ${striker ?? '-'}"),
+									Text("Non-Striker: ${nonStriker ?? '-'}"),
+									Text("Bowler: ${bowler ?? '-'}"),
+                  									if (widget.isAdmin && setupSaved && !inningsCompleted) ...[
+										const Divider(),
+
+										ElevatedButton(
+											onPressed: () => selectPlayer(
+												batters.where((p) => p != nonStriker).toList(),
+												(p) => setState(() => striker = p),
+											),
+											child: const Text("Select Striker"),
+										),
+
+										ElevatedButton(
+											onPressed: () => selectPlayer(
+												batters.where((p) => p != striker).toList(),
+												(p) => setState(() => nonStriker = p),
+											),
+											child: const Text("Select Non-Striker"),
+										),
+
+										ElevatedButton(
+											onPressed: () => selectPlayer(
+												bowlers,
+												(p) => setState(() => bowler = p),
+											),
+											child: const Text("Select Bowler"),
+										),
+									],
+
+
+									const Divider(),
+
+									if (canScore)
+
+										Wrap(
+											spacing: 6,
+											children: [
+												for (var i in [0, 1, 2, 3, 4, 6])
+													ElevatedButton(
+														onPressed: canScore ? () => addRun(i) : null,
+														child: Text("$i"),
+													),
+												ElevatedButton(
+													onPressed: canScore ? wide : null,
+													child: const Text("WIDE"),
+												),
+												ElevatedButton(
+													onPressed: canScore ? noBall : null,
+													child: const Text("NO BALL"),
+												),
+												ElevatedButton(
+													onPressed: canScore ? normalWicket : null,
+													child: const Text("WICKET"),
+												),
+												ElevatedButton(
+													onPressed: canScore ? runOut : null,
+													child: const Text("RUN OUT"),
+												),
+												ElevatedButton(
+													onPressed: history.isNotEmpty ? undo : null,
+													child: const Text("UNDO"),
+												),
+											],
+										),
+                    										const SizedBox(height: 12),
+										const Divider(),
+
+										const Text(
+											"BALL BY BALL",
+											style: TextStyle(
+												fontSize: 16,
+												fontWeight: FontWeight.bold,
+											),
+										),
+										const SizedBox(height: 6),
+
+										Text(
+											"Bowling Team: ${secondInnings ? firstBattingTeam : firstBowlingTeam}",
+											style: const TextStyle(fontWeight: FontWeight.w600),
+										),
+
+										Text(
+											"Current Bowler: ${bowler ?? '-'}",
+											style: const TextStyle(fontWeight: FontWeight.w600),
+										),
+
+
+										const SizedBox(height: 8),
+
+										SizedBox(
+											height: 160, // scroll height
+											child: ListView.builder(
+												itemCount: oversBalls.length,
+												itemBuilder: (context, index) {
+													final over = oversBalls[index];
+
+													return Padding(
+														padding: const EdgeInsets.only(bottom: 8),
+														child: Column(
+															crossAxisAlignment: CrossAxisAlignment.start,
+															children: [
+																Text(
+																	"Over ${index + 1}",
+																	style: const TextStyle(
+																		fontWeight: FontWeight.bold,
+																		fontSize: 12,
+																	),
+																),
+																const SizedBox(height: 4),
+
+																Wrap(
+																	spacing: 6,
+																	children: over.map((ball) {
+																		return Container(
+																			width: 32,
+																			height: 32,
+																			alignment: Alignment.center,
+																			decoration: BoxDecoration(
+																				color: ball == "W"
+																					? Colors.red.shade200
+																					: ball == "WD" || ball == "NB"
+																						? Colors.orange.shade200
+																						: Colors.green.shade200,
+																				borderRadius: BorderRadius.circular(6),
+																			),
+																			child: Text(
+																				ball,
+																				style: const TextStyle(
+																					fontWeight: FontWeight.bold,
+																					fontSize: 13,
+																				),
+																			),
+																		);
+																	}).toList(),
+																),
+															],
+														),
+													);
+												},
+											),
+										),
+
+
+								],
+
+							),
+						),
+
+						/// SCORECARD TAB
+						SingleChildScrollView(
+							padding: const EdgeInsets.all(12),
+							child: Column(
+								children: [
+
+										// 🔘 INNINGS SWITCH
+										Row(
+											mainAxisAlignment: MainAxisAlignment.center,
+											children: [
+												ElevatedButton(
+													onPressed: () => setState(() => selectedInnings = 1),
+													child: const Text("1st Innings"),
+												),
+												const SizedBox(width: 10),
+												ElevatedButton(
+													onPressed: secondInnings
+														? () => setState(() => selectedInnings = 2)
+														: null,
+													child: const Text("2nd Innings"),
+												),
+											],
+										),
+
+										const SizedBox(height: 20),
+
+										// 🏏 BATTING SCORECARD
+										const Text(
+											"BATTING SCORECARD",
+											style: TextStyle(
+												fontSize: 18,
+												fontWeight: FontWeight.bold,
+											),
+										),
+
+										DataTable(
+											columns: const [
+												DataColumn(label: Text("Batsman")),
+												DataColumn(label: Text("R")),
+												DataColumn(label: Text("B")),
+												DataColumn(label: Text("SR")),
+												DataColumn(label: Text("Out")),
+											],
+											rows: displayBatStats.entries.map((e) {
+												final b = e.value;
+												return DataRow(
+													cells: [
+														DataCell(Text(e.key)),
+														DataCell(Text(b.runs.toString())),
+														DataCell(Text(b.balls.toString())),
+														DataCell(Text(b.sr.toStringAsFixed(1))),
+														DataCell(Text(b.out ? "Yes" : "No")),
+													],
+												);
+											}).toList(),
+										),
+
+										const SizedBox(height: 25),
+
+										// 🎯 BOWLING SCORECARD
+										const Text(
+											"BOWLING SCORECARD",
+											style: TextStyle(
+												fontSize: 18,
+												fontWeight: FontWeight.bold,
+											),
+										),
+
+										DataTable(
+											columns: const [
+												DataColumn(label: Text("Bowler")),
+												DataColumn(label: Text("O")),
+												DataColumn(label: Text("R")),
+												DataColumn(label: Text("W")),
+											],
+											rows: displayBowlStats.entries
+											.where((e) => e.value.balls > 0).map((e) {
+												final b = e.value;
+												return DataRow(
+													cells: [
+														DataCell(Text(e.key)),
+														DataCell(Text(b.overs)),
+														DataCell(Text(b.runs.toString())),
+														DataCell(Text(b.wickets.toString())),
+													],
+												);
+											}).toList(),
+										),
+
+
+										if (result.isNotEmpty)
+											Text(
+												result,
+												style: const TextStyle(
+													fontSize: 18,
+													fontWeight: FontWeight.bold,
+													color: Colors.green,
+												),
+											),
+
+									
+
+								
+
+								],
+							),
+						),
+												/// HIGHLIGHTS TAB
+						SingleChildScrollView(
+							padding: const EdgeInsets.all(12),
+							child: Column(
+								crossAxisAlignment: CrossAxisAlignment.start,
+								children: [
+
+									const Text(
+										"MATCH HIGHLIGHTS",
+										style: TextStyle(
+											fontSize: 18,
+											fontWeight: FontWeight.bold,
+										),
+									),
+																			if (playerOfMatch != null) ...[
+											const SizedBox(height: 20),
+											const Divider(),
+
+											const Text(
+												"🏆 PLAYER OF THE MATCH",
+												style: TextStyle(
+													fontSize: 18,
+													fontWeight: FontWeight.bold,
+												),
+											),
+
+											const SizedBox(height: 6),
+
+											Text(
+												playerOfMatch!,
+												style: const TextStyle(
+													fontSize: 17,
+													fontWeight: FontWeight.w600,
+												),
+											),
+
+											const SizedBox(height: 10),
+
+											Builder(
+												builder: (_) {
+													final bat = getPlayerBattingStats(playerOfMatch!);
+													final bowl = getPlayerBowlingStats(playerOfMatch!);
+
+													return Column(
+														crossAxisAlignment: CrossAxisAlignment.start,
+														children: [
+
+															// 🏏 Batting contribution
+															if (bat != null && bat.balls > 0) ...[
+																const Text(
+																	"🏏 Batting",
+																	style: TextStyle(fontWeight: FontWeight.bold),
+																),
+																Text(
+																	"Runs: ${bat.runs} | Balls: ${bat.balls} | SR: ${bat.sr.toStringAsFixed(1)}"
+																	"${bat.out ? ' | Out' : ' | Not Out'}",
+																),
+																const SizedBox(height: 8),
+															],
+
+															// 🎯 Bowling contribution
+															if (bowl != null && bowl.balls > 0) ...[
+																const Text(
+																	"🎯 Bowling",
+																	style: TextStyle(fontWeight: FontWeight.bold),
+																),
+																Text(
+																	"Overs: ${bowl.overs} | Runs: ${bowl.runs} | Wickets: ${bowl.wickets}",
+																),
+															],
+														],
+													);
+												},
+											),
+										],
+
+
+									const SizedBox(height: 20),
+
+									Builder(
+										builder: (_) {
+											final topRun = getHighestRunScorer();
+											final topWicket = getHighestWicketTaker();
+
+											return Column(
+												crossAxisAlignment: CrossAxisAlignment.start,
+												children: [
+
+													// 🏏 Highest Run Scorer
+													if (topRun != null) ...[
+														const Text(
+															"🏏 Highest Run Scorer",
+															style: TextStyle(
+																fontSize: 16,
+																fontWeight: FontWeight.bold,
+															),
+														),
+														const SizedBox(height: 4),
+														Text(
+															"${topRun.key} – ${topRun.value} runs",
+															style: const TextStyle(fontSize: 15),
+														),
+														const SizedBox(height: 20),
+													],
+
+													// 🎯 Highest Wicket Taker
+													if (topWicket != null) ...[
+														const Text(
+															"🎯 Highest Wicket Taker",
+															style: TextStyle(
+																fontSize: 16,
+																fontWeight: FontWeight.bold,
+															),
+														),
+														const SizedBox(height: 4),
+														Text(
+															"${topWicket.key} – ${topWicket.value} wickets",
+															style: const TextStyle(fontSize: 15),
+														),
+													],
+
+													if (topRun == null && topWicket == null)
+														const Text("Match not completed yet"),
+												],
+											);
+										},
+									),
+								],
+							),
+						),
+
+					],
+				),
+
+      ),
+    );
+  }
+
+
+
+}
+
+
+
+
+
+          
+
+          
+
+       
